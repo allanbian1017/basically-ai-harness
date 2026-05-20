@@ -11,8 +11,8 @@
     "typescript": "^5.6.0"
   },
   "dependencies": {
+    "@openrouter/sdk": "^0.12.35",
     "dotenv": "^17.3.1",
-    "openai": "^4.77.0",
     "playwright": "^1.50.0"
   }
 }

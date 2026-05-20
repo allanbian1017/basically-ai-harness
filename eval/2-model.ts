@@ -1,16 +1,7 @@
-// ─────────────────────────────────────────────
-// PART 2: The model
-//
-// One function. Takes a prompt, returns a string.
-// The harness doesn't care what's inside —
-// swap the model string to test a different one.
-// ─────────────────────────────────────────────
-
-import OpenAI from "openai";
+import { OpenRouter } from "@openrouter/sdk";
 import "dotenv/config";
 
-const client = new OpenAI({
-  baseURL: "https://openrouter.ai/api/v1",
+const client = new OpenRouter({
   apiKey: process.env.OPENROUTER_API_KEY,
 });
 
@@ -18,18 +9,37 @@ export async function callModel(
   model: string,
   prompt: string
 ): Promise<string> {
-  const response = await client.chat.completions.create({
-    model,
-    max_tokens: 64,
-    messages: [
-      {
-        role: "system",
-        content:
-          "Answer as briefly as possible. One word or number if you can. No punctuation.",
-      },
-      { role: "user", content: prompt },
-    ],
+  const stream = await client.chat.send({
+    chatRequest: {
+      model,
+      maxTokens: 64,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Answer as briefly as possible. One word or number if you can. No punctuation.",
+        },
+        { role: "user", content: prompt },
+      ],
+      stream: true,
+    },
   });
 
-  return response.choices[0].message.content?.trim() ?? "";
+  let response = "";
+  for await (const chunk of stream) {
+    const content = chunk.choices?.[0]?.delta?.content;
+    if (content) {
+      response += content;
+    }
+
+    if (chunk.usage) {
+      const reasoningTokens = chunk.usage.completionTokensDetails?.reasoningTokens;
+      if (reasoningTokens !== undefined && reasoningTokens !== null) {
+        console.log("\nReasoning tokens:", reasoningTokens);
+      }
+    }
+  }
+
+  return response.trim();
 }
+

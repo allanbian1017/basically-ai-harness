@@ -1,13 +1,13 @@
-import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import type { ChatFunctionTool, ChatFunctionToolFunction } from "@openrouter/sdk/models";
 import type { BrowserSession } from "./browser.js";
 
 export type Tool = {
-  definition: ChatCompletionTool;
+  definition: ChatFunctionToolFunction;
   execute: (args: Record<string, unknown>) => Promise<string>;
 };
 
 export type ToolRegistry = {
-  definitions: ChatCompletionTool[];
+  definitions: ChatFunctionTool[];
   byName: Map<string, Tool>;
 };
 
@@ -128,7 +128,7 @@ export function createTools(session: BrowserSession, hooks?: ToolHooks): ToolReg
           try {
             const stories = JSON.parse(result);
             hooks.onStoriesLoaded(stories);
-          } catch {}
+          } catch { }
         }
         return result;
       },

@@ -1,4 +1,4 @@
-import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import type { ChatMessages } from "@openrouter/sdk/models";
 import { client } from "./2-model.js";
 import type { ToolRegistry } from "./1-tools.js";
 
@@ -29,7 +29,7 @@ export type LoopResult = {
 
 export async function runLoop(
   model: string,
-  messages: ChatCompletionMessageParam[],
+  messages: ChatMessages[],
   tools: ToolRegistry,           // injected by the harness, not imported globally
 ): Promise<LoopResult> {
   const trace: LoopIteration[] = [];
@@ -39,23 +39,79 @@ export async function runLoop(
 
     // ── Model call ────────────────────────────
     process.stdout.write(`[iter ${iterationIndex}] calling model... `);
-    const response = await client.chat.completions.create({
-      model,
-      messages,
-      tools: tools.definitions,
+
+    const stream = await client.chat.send({
+      chatRequest: {
+        model,
+        messages: messages,
+        tools: tools.definitions,
+        stream: true,
+      },
     });
 
-    const choice = response.choices[0];
-    const contextSize = messages.length;
-    console.log(`${choice.finish_reason}`);
+    let content = "";
+    const toolCallsAcc: any[] = [];
+    let finishReason: string | null = null;
 
-    messages.push(choice.message as ChatCompletionMessageParam);
+    for await (const chunk of stream) {
+      const choice = chunk.choices?.[0];
+      if (choice) {
+        if (choice.delta?.content) {
+          content += choice.delta.content;
+          process.stdout.write(choice.delta.content);
+        }
+        if (choice.finishReason) {
+          finishReason = choice.finishReason;
+        }
+        if (choice.delta?.toolCalls) {
+          for (const tc of choice.delta.toolCalls) {
+            const index = tc.index;
+            if (!toolCallsAcc[index]) {
+              toolCallsAcc[index] = {
+                id: "",
+                type: "function",
+                function: { name: "", arguments: "" },
+              };
+            }
+            if (tc.id) toolCallsAcc[index].id = tc.id;
+            if (tc.type) toolCallsAcc[index].type = tc.type;
+            if (tc.function?.name) toolCallsAcc[index].function.name += tc.function.name;
+            if (tc.function?.arguments) toolCallsAcc[index].function.arguments += tc.function.arguments;
+          }
+        }
+      }
+      if (chunk.usage) {
+        const reasoningTokens = chunk.usage.completionTokensDetails?.reasoningTokens;
+        if (reasoningTokens !== undefined && reasoningTokens !== null) {
+          console.log("\nReasoning tokens:", reasoningTokens);
+        }
+      }
+    }
+
+    const toolCalls = toolCallsAcc.filter(Boolean);
+    if (!finishReason) {
+      if (toolCalls.length > 0) {
+        finishReason = "tool_calls";
+      } else {
+        finishReason = "stop";
+      }
+    }
+
+    const contextSize = messages.length;
+    console.log(`${finishReason}`);
+
+    const choiceMessage = {
+      role: "assistant" as const,
+      content: content || null,
+      toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+    };
+    messages.push(choiceMessage);
 
     // ── Final answer ──────────────────────────
-    if (choice.finish_reason === "stop") {
+    if (finishReason === "stop") {
       trace.push({ index: iterationIndex, outcome: "answer", toolEvents: [], contextSize });
       return {
-        answer: choice.message.content ?? "(no response)",
+        answer: choiceMessage.content ?? "(no response)",
         iterations: trace.length,
         trace,
         stoppedBy: "model",
@@ -63,10 +119,10 @@ export async function runLoop(
     }
 
     // ── Tool calls → execute → loop ───────────
-    if (choice.finish_reason === "tool_calls") {
+    if (finishReason === "tool_calls") {
       const toolEvents: ToolEvent[] = [];
 
-      for (const call of choice.message.tool_calls ?? []) {
+      for (const call of choiceMessage.toolCalls ?? []) {
         const name = call.function.name;
         const args = JSON.parse(call.function.arguments) as Record<string, unknown>;
 
@@ -82,7 +138,11 @@ export async function runLoop(
         }
 
         toolEvents.push({ tool: name, args, result });
-        messages.push({ role: "tool", tool_call_id: call.id, content: result });
+        messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          content: result,
+        });
       }
 
       trace.push({ index: iterationIndex, outcome: "tool_calls", toolEvents, contextSize });
