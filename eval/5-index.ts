@@ -16,9 +16,7 @@ import type { EvalRun } from "./4-runner.js";
 
 // Swap any OpenRouter model ID here
 const MODELS = [
-  "ibm-granite/granite-4.0-h-micro",
-  "anthropic/claude-haiku-4-5",
-  "arcee-ai/trinity-large-preview:free",
+  "google/gemma-4-31b-it:free"
 ];
 
 function printRun(run: EvalRun): void {
